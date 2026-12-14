@@ -335,6 +335,114 @@ func TestRenderProxyConfig_InlineFilter(t *testing.T) {
 	}
 }
 
+func TestRenderProxyConfig_Clusters(t *testing.T) {
+	t.Parallel()
+
+	clusterSpec := func(clusters ...praxisv1alpha1.ProxyCluster) *praxisv1alpha1.ProxySpec {
+		return &praxisv1alpha1.ProxySpec{
+			Image:     "ghcr.io/praxis-proxy/praxis:latest",
+			Clusters:  clusters,
+			Listeners: []praxisv1alpha1.Listener{{Name: "http", Port: 8080}},
+		}
+	}
+	raw := func(config string) *runtime.RawExtension {
+		return &runtime.RawExtension{Raw: []byte(config)}
+	}
+
+	t.Run("renders top-level clusters in spec order with config flattened", func(t *testing.T) {
+		t.Parallel()
+		spec := clusterSpec(
+			praxisv1alpha1.ProxyCluster{
+				Name:   "summarizer",
+				Config: raw(`{"endpoints":["sim.poc.svc:8000"],"http":{"application_protocol":"openai_chat_completions"},"read_timeout_ms":300000}`),
+			},
+			praxisv1alpha1.ProxyCluster{Name: "bare"},
+		)
+		got, err := renderProxyConfig(t.Context(), newRenderReader(t), spec, "default", "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var parsed nativeConfig
+		if err := yaml.Unmarshal([]byte(got.Config), &parsed); err != nil {
+			t.Fatalf("invalid YAML: %v", err)
+		}
+		want := []map[string]any{
+			{
+				"name":            "summarizer",
+				"endpoints":       []any{"sim.poc.svc:8000"},
+				"http":            map[string]any{"application_protocol": "openai_chat_completions"},
+				"read_timeout_ms": float64(300000),
+			},
+			{"name": "bare"},
+		}
+		if !reflect.DeepEqual(parsed.Clusters, want) {
+			t.Errorf("clusters = %#v, want %#v", parsed.Clusters, want)
+		}
+	})
+
+	t.Run("omits clusters when none are declared", func(t *testing.T) {
+		t.Parallel()
+		got, err := renderProxyConfig(t.Context(), newRenderReader(t), clusterSpec(), "default", "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if strings.Contains(got.Config, "clusters:") {
+			t.Errorf("config must not render a clusters key without spec clusters:\n%s", got.Config)
+		}
+	})
+
+	t.Run("rejects config setting the reserved name key", func(t *testing.T) {
+		t.Parallel()
+		spec := clusterSpec(praxisv1alpha1.ProxyCluster{Name: "a", Config: raw(`{"name":"b"}`)})
+		_, err := renderProxyConfig(t.Context(), newRenderReader(t), spec, "default", "")
+		if err == nil || !strings.Contains(err.Error(), `cluster "a"`) || !strings.Contains(err.Error(), `"name"`) {
+			t.Fatalf("expected a reserved-key error naming the cluster, got: %v", err)
+		}
+	})
+
+	t.Run("rejects file references", func(t *testing.T) {
+		t.Parallel()
+		spec := clusterSpec(praxisv1alpha1.ProxyCluster{
+			Name:   "s3",
+			Config: raw(`{"endpoints":["s3:443"],"tls":{"ca":{"ca_path":"praxis://files/ca"}}}`),
+		})
+		_, err := renderProxyConfig(t.Context(), newRenderReader(t), spec, "default", "")
+		if err == nil || !strings.Contains(err.Error(), `cluster "s3"`) || !strings.Contains(err.Error(), "not supported") {
+			t.Fatalf("expected a file-reference error naming the cluster, got: %v", err)
+		}
+	})
+
+	t.Run("cluster edits change the desired revision but not the startup revision", func(t *testing.T) {
+		t.Parallel()
+		before := clusterSpec(praxisv1alpha1.ProxyCluster{Name: "a", Config: raw(`{"endpoints":["a:80"]}`)})
+		after := clusterSpec(praxisv1alpha1.ProxyCluster{Name: "a", Config: raw(`{"endpoints":["b:80"]}`)})
+
+		revisions := func(spec *praxisv1alpha1.ProxySpec) (string, string) {
+			rendered, err := renderProxyConfig(t.Context(), newRenderReader(t), spec, "default", "")
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			desired, err := desiredRevision(spec, rendered.Config, rendered.TokenProjections)
+			if err != nil {
+				t.Fatalf("desired revision: %v", err)
+			}
+			startup, err := computeStartupRevision(spec)
+			if err != nil {
+				t.Fatalf("startup revision: %v", err)
+			}
+			return desired, startup
+		}
+		desiredBefore, startupBefore := revisions(before)
+		desiredAfter, startupAfter := revisions(after)
+		if desiredBefore == desiredAfter {
+			t.Error("a cluster edit must change the desired revision")
+		}
+		if startupBefore != startupAfter {
+			t.Error("a cluster edit must not change the startup revision (it hot reloads)")
+		}
+	})
+}
+
 func TestRewriteFileURIs(t *testing.T) {
 	t.Parallel()
 

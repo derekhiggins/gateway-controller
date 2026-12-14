@@ -844,6 +844,55 @@ var _ = Describe("Proxy Controller", func() {
 		}).WithContext(ctx).WithTimeout(proxyReconcileTimeout).Should(Succeed())
 	})
 
+	It("should publish cluster changes without changing the pod template", func(ctx context.Context) {
+		proxy := validProxy("update-cluster")
+		proxy.Spec.Clusters = []praxisv1alpha1.ProxyCluster{{
+			Name:   "summarizer",
+			Config: &runtime.RawExtension{Raw: []byte(`{"endpoints":["first.example:8000"]}`)},
+		}}
+		createProxy(ctx, proxy)
+
+		var originalTemplate corev1.PodTemplateSpec
+		var originalRevision string
+		Eventually(func(gom Gomega, ctx context.Context) {
+			cm := &corev1.ConfigMap{}
+			name, err := configCMName(ctx, proxy)
+			gom.Expect(err).NotTo(HaveOccurred())
+			gom.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: proxy.Namespace}, cm)).To(Succeed())
+			gom.Expect(cm.Data["config.yaml"]).To(ContainSubstring("first.example:8000"))
+			deploy := &appsv1.Deployment{}
+			gom.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(proxy), deploy)).To(Succeed())
+			originalTemplate = deploy.Spec.Template
+			got := &praxisv1alpha1.Proxy{}
+			gom.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(proxy), got)).To(Succeed())
+			gom.Expect(got.Status.PublishedRevision).NotTo(BeEmpty())
+			originalRevision = got.Status.PublishedRevision
+		}).WithContext(ctx).WithTimeout(proxyReconcileTimeout).Should(Succeed())
+
+		Eventually(func(ctx context.Context) error {
+			got := &praxisv1alpha1.Proxy{}
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(proxy), got); err != nil {
+				return err
+			}
+			got.Spec.Clusters[0].Config = &runtime.RawExtension{Raw: []byte(`{"endpoints":["second.example:8000"]}`)}
+			return k8sClient.Update(ctx, got)
+		}).WithContext(ctx).WithTimeout(proxyReconcileTimeout).Should(Succeed())
+
+		Eventually(func(gom Gomega, ctx context.Context) {
+			cm := &corev1.ConfigMap{}
+			name, err := configCMName(ctx, proxy)
+			gom.Expect(err).NotTo(HaveOccurred())
+			gom.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: proxy.Namespace}, cm)).To(Succeed())
+			gom.Expect(cm.Data["config.yaml"]).To(ContainSubstring("second.example:8000"))
+			got := &praxisv1alpha1.Proxy{}
+			gom.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(proxy), got)).To(Succeed())
+			gom.Expect(got.Status.PublishedRevision).NotTo(Equal(originalRevision))
+			deploy := &appsv1.Deployment{}
+			gom.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(proxy), deploy)).To(Succeed())
+			gom.Expect(deploy.Spec.Template).To(Equal(originalTemplate))
+		}).WithContext(ctx).WithTimeout(proxyReconcileTimeout).Should(Succeed())
+	})
+
 	It("should scale replicas without changing the pod template or publication revision", func(ctx context.Context) {
 		proxy := validProxy("scale-proxy")
 		createProxy(ctx, proxy)

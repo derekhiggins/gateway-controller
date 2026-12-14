@@ -62,6 +62,13 @@ type ProxySpec struct {
 	// +listMapKey=name
 	FilterChains []ProxyFilterChain `json:"filterChains,omitempty"`
 
+	// clusters defines named upstream clusters, rendered as top-level Praxis
+	// clusters and referenced by name from filter configuration.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Clusters []ProxyCluster `json:"clusters,omitempty"`
+
 	// listeners is a non-empty list of listeners, keyed by unique name.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinItems=1
@@ -119,6 +126,21 @@ type ProxyFilterChain struct {
 	// +kubebuilder:validation:MinItems=1
 	// +listType=atomic
 	Filters []FilterEntry `json:"filters"`
+}
+
+// ProxyCluster defines a named upstream cluster.
+type ProxyCluster struct {
+	// name is the unique cluster name that filter configuration references.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+
+	// config is Praxis cluster configuration (for example endpoints, http, tls
+	// and timeouts), flattened beside name: in native config.
+	// +optional
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
+	Config *runtime.RawExtension `json:"config,omitempty"`
 }
 
 // ProxyService configures the Service for the proxy.

@@ -8,6 +8,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -302,7 +303,44 @@ var _ = Describe("Proxy CRD", func() {
 					}},
 				}}
 			}),
+		Entry("a cluster with an empty name", "cluster-empty-name",
+			func(spec *praxisv1alpha1.ProxySpec) {
+				spec.Clusters = []praxisv1alpha1.ProxyCluster{{Name: ""}}
+			}),
+		Entry("duplicate cluster names", "cluster-duplicate-names",
+			func(spec *praxisv1alpha1.ProxySpec) {
+				spec.Clusters = []praxisv1alpha1.ProxyCluster{{Name: "backend"}, {Name: "backend"}}
+			}),
 	)
+
+	// Cluster config is schemaless, so only a read-back proves nested
+	// fields survive pruning.
+	It("persists nested cluster config", func(ctx context.Context) {
+		proxy := &praxisv1alpha1.Proxy{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "clusters-",
+				Namespace:    "default",
+			},
+			Spec: validProxySpec(),
+		}
+		const config = `{"endpoints":["sim:8000"],"http":{"application_protocol":"openai_chat_completions"},` +
+			`"tls":{"sni":"sim","verify":true}}`
+		proxy.Spec.Clusters = []praxisv1alpha1.ProxyCluster{{
+			Name:   "summarizer",
+			Config: &runtime.RawExtension{Raw: []byte(config)},
+		}}
+		Expect(k8sClient.Create(ctx, proxy)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) error {
+			return client.IgnoreNotFound(k8sClient.Delete(ctx, proxy))
+		})
+
+		got := &praxisv1alpha1.Proxy{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(proxy), got)).To(Succeed())
+		Expect(got.Spec.Clusters).To(HaveLen(1))
+		Expect(got.Spec.Clusters[0].Name).To(Equal("summarizer"))
+		Expect(got.Spec.Clusters[0].Config).NotTo(BeNil())
+		Expect(got.Spec.Clusters[0].Config.Raw).To(MatchJSON(config))
+	})
 
 	// These cover the file-reference projection shape on an inline filter:
 	// exactly one of secretRef/configMapRef, optionally scoped to one key.

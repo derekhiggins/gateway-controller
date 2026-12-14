@@ -235,6 +235,7 @@ func renderReadinessListener(spec *praxisv1alpha1.ProxySpec, primary corev1.IPFa
 type nativeConfig struct {
 	Admin           *nativeAdmin     `json:"admin,omitempty"`
 	InsecureOptions *nativeInsecure  `json:"insecure_options,omitempty"`
+	Clusters        []map[string]any `json:"clusters,omitempty"`
 	Listeners       []nativeListener `json:"listeners"`
 	FilterChains    []nativeChain    `json:"filter_chains,omitempty"`
 }
@@ -399,6 +400,17 @@ func renderProxyConfig(ctx context.Context, reader client.Reader, spec *praxisv1
 		}
 	}
 
+	if len(spec.Clusters) > 0 {
+		cfg.Clusters = make([]map[string]any, 0, len(spec.Clusters))
+		for i := range spec.Clusters {
+			c, err := renderCluster(&spec.Clusters[i])
+			if err != nil {
+				return nil, fmt.Errorf("cluster %q: %w", spec.Clusters[i].Name, err)
+			}
+			cfg.Clusters = append(cfg.Clusters, c)
+		}
+	}
+
 	cfg.Listeners = make([]nativeListener, 0, len(spec.Listeners))
 	for _, listener := range spec.Listeners {
 		bindAddr := defaultBindAddress
@@ -463,6 +475,32 @@ func renderProxyConfig(ctx context.Context, reader client.Reader, spec *praxisv1
 	}
 	rendered.Config = string(out)
 	return rendered, nil
+}
+
+// renderCluster renders a spec cluster as a native top-level cluster: its
+// config keys plus the controller-owned name. No files are projected for
+// clusters, so praxis://files URIs in their config are rejected rather than
+// published unresolved.
+func renderCluster(cluster *praxisv1alpha1.ProxyCluster) (map[string]any, error) {
+	var native map[string]any
+	if cluster.Config != nil && cluster.Config.Raw != nil {
+		if err := json.Unmarshal(cluster.Config.Raw, &native); err != nil {
+			return nil, fmt.Errorf("unmarshal config: %w", err)
+		}
+	}
+	if native == nil {
+		native = map[string]any{}
+	}
+	if _, ok := native["name"]; ok {
+		return nil, fmt.Errorf("config sets reserved key %q, which the controller renders from the cluster's name", "name")
+	}
+	if err := rewriteFileURIs(native, func(string, bool) (string, error) {
+		return "", fmt.Errorf("file references are not supported in cluster config")
+	}); err != nil {
+		return nil, err
+	}
+	native["name"] = cluster.Name
+	return native, nil
 }
 
 // reservedFilterConfigKeys are the rendered filter entry keys the

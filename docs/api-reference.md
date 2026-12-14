@@ -45,6 +45,7 @@ spec:
 | `service.type` | string | `"ClusterIP"` | One of `ClusterIP`, `NodePort`, `LoadBalancer`. Ports derive from listeners. |
 | `secretEnv` | list | — | Projects Secret keys as environment variables (see [Secret references](#secret-references)). |
 | `filterChains` | list | — | Map keyed by unique `name`. |
+| `clusters` | list | — | Map keyed by unique `name`. See [Clusters](#clusters). |
 | `listeners` | list | — | **Required**, at least one item. Map keyed by unique `name`. |
 | `admin` | object | — | Admin interface; `address` is **required** when `admin` is set (e.g. `"127.0.0.1:19901"`). |
 | `insecureOptions` | object | — | See [Admin and insecure options](#admin-and-insecure-options). |
@@ -136,6 +137,31 @@ and `selectedUpstream` (metadata published by an earlier load balancer:
 
 Response match fields: `status` (any of the listed HTTP status codes,
 100–599), `headers`, `headersPresent`.
+
+### Clusters
+
+`clusters` declares named upstream clusters, rendered as the top-level
+`clusters:` list of the Praxis configuration. Filters reference them by name,
+for example `openai_responses_compact` `cluster`, `http_callout`
+`target.cluster`, MCP broker `servers[].cluster`, or an inline
+`load_balancer` cluster with the same name that omits `endpoints`.
+
+```yaml
+clusters:
+  - name: summarizer
+    config:
+      endpoints: ["vllm.models.svc.cluster.local:8000"]
+      http:
+        application_protocol: openai_chat_completions
+      trusted_private_endpoints: ["vllm.models.svc.cluster.local"]
+```
+
+| Field | Type | Default | Constraints |
+|---|---|---|---|
+| `name` | string | — | **Required**, non-empty, unique within the proxy. |
+| `config` | object | — | Free-form Praxis cluster configuration (`endpoints`, `http`, `tls`, timeouts, `health_check`, ...), flattened beside `name:` in the native config. May not set `name` or contain `praxis://files` URIs (controller validation at render time). Praxis validates the fields when it loads the configuration. |
+
+Cluster changes hot reload; they do not roll out new pods.
 
 ### Secret references
 

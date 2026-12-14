@@ -47,7 +47,7 @@ publication succeeds.
 
 | Change | Mechanism | Pod impact |
 |---|---|---|
-| Filter chain contents — filters, inline configs, conditions, chain-level conditions, policy filter options (with file projections and Policy document filenames unchanged) | ConfigMap update only | **Hot reload**: Praxis's config watcher reloads without restarting pods. |
+| Filter chain contents — filters, inline configs, conditions, chain-level conditions, policy filter options (with file projections and Policy document filenames unchanged); `clusters` | ConfigMap update only | **Hot reload**: Praxis's config watcher reloads without restarting pods. |
 | Inline-filter or Policy `files` — a change to effective sources, selected keys or mount paths | New layout-keyed ConfigMaps and pod template | **Rollout**: publish a new main configuration and, where needed, documents ConfigMap so surviving pods do not reload paths they cannot mount. Retain the previous ConfigMaps until rollout convergence. Reordering file declarations alone preserves the layout and projection order. |
 | Generated Policy document filenames — adding, removing or changing a mounted document path | New layout-keyed ConfigMaps and pod template | **Rollout**: keep the main configuration and its referenced documents together for each layout. |
 | `listeners` (name, port, bind, TLS), `admin`, `insecureOptions`, `image`, `secretEnv` | Pod template change (startup revision) | **Rollout**: replacement pods start with the new settings; old pods drain. |

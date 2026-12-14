@@ -65,6 +65,31 @@ spec:
                 required:
                 - address
                 type: object
+              clusters:
+                description: |-
+                  clusters defines named upstream clusters, rendered as top-level Praxis
+                  clusters and referenced by name from filter configuration.
+                items:
+                  description: ProxyCluster defines a named upstream cluster.
+                  properties:
+                    config:
+                      description: |-
+                        config is Praxis cluster configuration (for example endpoints, http, tls
+                        and timeouts), flattened beside name: in native config.
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    name:
+                      description: name is the unique cluster name that filter configuration
+                        references.
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               filterChains:
                 description: filterChains defines reusable filter chains, referenced
                   by name from listeners.
