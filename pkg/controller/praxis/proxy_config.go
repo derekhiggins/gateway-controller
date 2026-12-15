@@ -477,8 +477,48 @@ func renderProxyConfig(ctx context.Context, reader client.Reader, spec *praxisv1
 	return rendered, nil
 }
 
-// renderCluster renders a spec cluster as a native top-level cluster: its
-// config keys plus the controller-owned name. No files are projected for
+const nativeNameKey = "name"
+
+// reservedClusterConfigKeys are the native cluster keys rendered from
+// typed ProxyCluster fields, so cluster config may not set them.
+var reservedClusterConfigKeys = []string{
+	"connection_timeout_ms",
+	"endpoints",
+	"http",
+	"idle_timeout_ms",
+	"max_connections",
+	nativeNameKey,
+	"read_timeout_ms",
+	"tls",
+	"total_connection_timeout_ms",
+	"trusted_private_endpoints",
+	"write_timeout_ms",
+}
+
+type nativeEndpoint struct {
+	Address  string            `json:"address"`
+	Weight   *int32            `json:"weight,omitempty"`
+	Metadata map[string]string `json:"metadata,omitempty"`
+	Priority *int32            `json:"priority,omitempty"`
+	Zone     *string           `json:"zone,omitempty"`
+}
+
+type nativeClusterHTTP struct {
+	Authority           any      `json:"authority,omitempty"`
+	ApplicationProtocol *string  `json:"application_protocol,omitempty"`
+	ApplicationProvider *string  `json:"application_provider,omitempty"`
+	InputModalities     []string `json:"input_modalities,omitempty"`
+	Version             *string  `json:"version,omitempty"`
+	BasePath            *string  `json:"base_path,omitempty"`
+}
+
+type nativeClusterTLS struct {
+	SNI    *string `json:"sni,omitempty"`
+	Verify *bool   `json:"verify,omitempty"`
+}
+
+// renderCluster renders a spec cluster as a native top-level cluster: the
+// typed fields plus the remaining config keys. No files are projected for
 // clusters, so praxis://files URIs in their config are rejected rather than
 // published unresolved.
 func renderCluster(cluster *praxisv1alpha1.ProxyCluster) (map[string]any, error) {
@@ -491,16 +531,84 @@ func renderCluster(cluster *praxisv1alpha1.ProxyCluster) (map[string]any, error)
 	if native == nil {
 		native = map[string]any{}
 	}
-	if _, ok := native["name"]; ok {
-		return nil, fmt.Errorf("config sets reserved key %q, which the controller renders from the cluster's name", "name")
+	var reserved []string
+	for _, key := range reservedClusterConfigKeys {
+		if _, ok := native[key]; ok {
+			reserved = append(reserved, strconv.Quote(key))
+		}
+	}
+	if len(reserved) > 0 {
+		return nil, fmt.Errorf("config sets reserved keys %s, which the controller renders from the cluster's fields",
+			strings.Join(reserved, ", "))
 	}
 	if err := rewriteFileURIs(native, func(string, bool) (string, error) {
 		return "", fmt.Errorf("file references are not supported in cluster config")
 	}); err != nil {
 		return nil, err
 	}
-	native["name"] = cluster.Name
+
+	native[nativeNameKey] = cluster.Name
+	endpoints := make([]any, 0, len(cluster.Endpoints))
+	for _, ep := range cluster.Endpoints {
+		// The plain host:port form is equivalent when only the address is set.
+		if ep.Weight == nil && len(ep.Metadata) == 0 && ep.Priority == nil && ep.Zone == nil {
+			endpoints = append(endpoints, ep.Address)
+			continue
+		}
+		endpoints = append(endpoints, nativeEndpoint{
+			Address:  ep.Address,
+			Weight:   ep.Weight,
+			Metadata: ep.Metadata,
+			Priority: ep.Priority,
+			Zone:     ep.Zone,
+		})
+	}
+	native["endpoints"] = endpoints
+	if cluster.HTTP != nil {
+		native["http"] = renderClusterHTTP(cluster.HTTP)
+	}
+	if cluster.TLS != nil {
+		native["tls"] = nativeClusterTLS{SNI: cluster.TLS.SNI, Verify: cluster.TLS.Verify}
+	}
+	for key, value := range map[string]*int32{
+		"connection_timeout_ms":       cluster.ConnectionTimeoutMs,
+		"total_connection_timeout_ms": cluster.TotalConnectionTimeoutMs,
+		"idle_timeout_ms":             cluster.IdleTimeoutMs,
+		"read_timeout_ms":             cluster.ReadTimeoutMs,
+		"write_timeout_ms":            cluster.WriteTimeoutMs,
+		"max_connections":             cluster.MaxConnections,
+	} {
+		if value != nil {
+			native[key] = *value
+		}
+	}
+	if len(cluster.TrustedPrivateEndpoints) > 0 {
+		native["trusted_private_endpoints"] = cluster.TrustedPrivateEndpoints
+	}
 	return native, nil
+}
+
+func renderClusterHTTP(spec *praxisv1alpha1.ClusterHTTP) nativeClusterHTTP {
+	out := nativeClusterHTTP{
+		ApplicationProtocol: spec.ApplicationProtocol,
+		ApplicationProvider: spec.ApplicationProvider,
+		BasePath:            spec.BasePath,
+	}
+	if a := spec.Authority; a != nil {
+		if a.Value != nil {
+			out.Authority = *a.Value
+		} else if a.From != nil {
+			out.Authority = map[string]string{"from": string(*a.From)}
+		}
+	}
+	for _, m := range spec.InputModalities {
+		out.InputModalities = append(out.InputModalities, string(m))
+	}
+	if spec.Version != nil {
+		v := string(*spec.Version)
+		out.Version = &v
+	}
+	return out
 }
 
 // reservedFilterConfigKeys are the rendered filter entry keys the

@@ -74,18 +74,193 @@ spec:
                   properties:
                     config:
                       description: |-
-                        config is Praxis cluster configuration (for example endpoints, http, tls
-                        and timeouts), flattened beside name: in native config.
+                        config is additional Praxis cluster configuration (for example
+                        load_balancer_strategy, health_check, retry_policy and slow_start),
+                        flattened beside the typed fields in native config. It may not set
+                        keys rendered from typed fields.
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
+                    connectionTimeoutMs:
+                      description: connectionTimeoutMs is the TCP connect timeout
+                        in milliseconds.
+                      format: int32
+                      maximum: 3600000
+                      minimum: 1
+                      type: integer
+                    endpoints:
+                      description: endpoints are the upstream endpoints, keyed by
+                        unique address.
+                      items:
+                        description: ClusterEndpoint is an upstream endpoint.
+                        properties:
+                          address:
+                            description: address is the endpoint as host:port.
+                            pattern: ^.+:[0-9]{1,5}$
+                            type: string
+                          metadata:
+                            additionalProperties:
+                              type: string
+                            description: metadata is key-value metadata used by subset
+                              load balancing.
+                            type: object
+                          priority:
+                            description: priority is the failover tier; 0 is primary.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          weight:
+                            description: weight is the relative forwarding weight.
+                              Defaults to 1 in Praxis.
+                            format: int32
+                            maximum: 1000
+                            minimum: 1
+                            type: integer
+                          zone:
+                            description: zone is the locality zone used by zone-aware
+                              load balancing.
+                            minLength: 1
+                            type: string
+                        required:
+                        - address
+                        type: object
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - address
+                      x-kubernetes-list-type: map
+                    http:
+                      description: http configures HTTP-specific upstream options.
+                      properties:
+                        applicationProtocol:
+                          description: |-
+                            applicationProtocol is the opaque application protocol the upstream
+                            expects, for example openai_chat_completions.
+                          maxLength: 64
+                          pattern: ^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$
+                          type: string
+                        applicationProvider:
+                          description: |-
+                            applicationProvider is the opaque application provider refining
+                            applicationProtocol, for example openai or vllm.
+                          maxLength: 64
+                          pattern: ^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$
+                          type: string
+                        authority:
+                          description: authority overrides the upstream Host header.
+                          properties:
+                            from:
+                              description: |-
+                                from derives the authority per request attempt; endpoint sends the
+                                selected endpoint's address.
+                              enum:
+                              - endpoint
+                              type: string
+                            value:
+                              description: value is a fixed host[:port] sent on every
+                                request.
+                              minLength: 1
+                              type: string
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of value or from must be set
+                            rule: has(self.value) != has(self.from)
+                        basePath:
+                          description: basePath is an absolute path prepended to the
+                            upstream request path.
+                          maxLength: 1024
+                          pattern: ^/
+                          type: string
+                        inputModalities:
+                          description: inputModalities declares the request content
+                            the upstream accepts.
+                          items:
+                            description: InputModality is a kind of request content
+                              an upstream accepts.
+                            enum:
+                            - text
+                            - image
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        version:
+                          description: version is the upstream HTTP version. Defaults
+                            to h1 in Praxis.
+                          enum:
+                          - h1
+                          - h2
+                          - auto
+                          type: string
+                      type: object
+                    idleTimeoutMs:
+                      description: idleTimeoutMs is the idle timeout for pooled upstream
+                        connections in milliseconds.
+                      format: int32
+                      maximum: 3600000
+                      minimum: 1
+                      type: integer
+                    maxConnections:
+                      description: |-
+                        maxConnections is the maximum number of concurrent in-flight requests
+                        to this cluster.
+                      format: int32
+                      maximum: 1000000
+                      minimum: 1
+                      type: integer
                     name:
                       description: name is the unique cluster name that filter configuration
                         references.
                       minLength: 1
+                      pattern: ^[a-zA-Z0-9_-]+$
                       type: string
+                    readTimeoutMs:
+                      description: readTimeoutMs is the upstream read timeout in milliseconds.
+                      format: int32
+                      maximum: 3600000
+                      minimum: 1
+                      type: integer
+                    tls:
+                      description: tls enables upstream TLS when set, even when empty.
+                      properties:
+                        sni:
+                          description: sni is the hostname sent in the TLS SNI extension.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        verify:
+                          description: verify controls upstream certificate verification.
+                            Defaults to true in Praxis.
+                          type: boolean
+                      type: object
+                    totalConnectionTimeoutMs:
+                      description: |-
+                        totalConnectionTimeoutMs is the connect timeout including the TLS
+                        handshake, in milliseconds.
+                      format: int32
+                      maximum: 3600000
+                      minimum: 1
+                      type: integer
+                    trustedPrivateEndpoints:
+                      description: |-
+                        trustedPrivateEndpoints lists endpoint hosts allowed to resolve to
+                        private addresses.
+                      items:
+                        type: string
+                      type: array
+                    writeTimeoutMs:
+                      description: writeTimeoutMs is the upstream write timeout in
+                        milliseconds.
+                      format: int32
+                      maximum: 3600000
+                      minimum: 1
+                      type: integer
                   required:
+                  - endpoints
                   - name
                   type: object
+                  x-kubernetes-validations:
+                  - message: connectionTimeoutMs must not exceed totalConnectionTimeoutMs
+                    rule: '!has(self.connectionTimeoutMs) || !has(self.totalConnectionTimeoutMs)
+                      || self.connectionTimeoutMs <= self.totalConnectionTimeoutMs'
                 type: array
                 x-kubernetes-list-map-keys:
                 - name

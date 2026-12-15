@@ -46,9 +46,9 @@ Every reason the proxy controller writes, and what it claims:
 |---|---|---|---|
 | `Accepted` | `True` | `Valid` | The spec passed controller validation and the native configuration rendered. |
 | `Accepted` | `False` | `ValidationError` | The spec failed controller-side validation. All four conditions are set `False` with this reason. |
-| `Accepted` | `False` | `ConfigRenderError` | Rendering the native configuration failed (for example: a referenced Policy does not exist, or an inline filter config sets a controller-reserved key). |
+| `Accepted` | `False` | `ConfigRenderError` | Rendering the native configuration failed (for example: a referenced Policy does not exist, or an inline filter or cluster config sets a controller-reserved key). |
 | `ResolvedRefs` | `True` | `ResolvedRefs` | All references resolved: Policies during rendering; Secrets (TLS certificates, `secretEnv`) and file sources (the Secrets and ConfigMaps behind `praxis://files`) against the cluster. |
-| `ResolvedRefs` | `False` | `ConfigRenderError` | Rendering failed — reported here even when every reference resolves (for example, an inline filter config setting a controller-reserved key). |
+| `ResolvedRefs` | `False` | `ConfigRenderError` | Rendering failed — reported here even when every reference resolves (for example, an inline filter or cluster config setting a controller-reserved key). |
 | `ResolvedRefs` | `False` | `UnresolvedRefs` | A referenced Secret or file source (Secret or ConfigMap behind `praxis://files`) is missing, lacks a required key, or cannot be read (for example, `Forbidden`). The controller requeues every 30 seconds to poll for it. |
 | `ResolvedRefs` | `False` | `ValidationError` | The spec failed validation (set together with the other conditions). |
 | `Programmed` | `True` | `ConfigPublished` | The ConfigMap, Deployment, and Service writes all succeeded. `publishedRevision` was assigned. |

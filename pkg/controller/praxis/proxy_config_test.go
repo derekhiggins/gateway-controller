@@ -345,19 +345,18 @@ func TestRenderProxyConfig_Clusters(t *testing.T) {
 			Listeners: []praxisv1alpha1.Listener{{Name: "http", Port: 8080}},
 		}
 	}
+	endpoints := func(addresses ...string) []praxisv1alpha1.ClusterEndpoint {
+		out := make([]praxisv1alpha1.ClusterEndpoint, 0, len(addresses))
+		for _, a := range addresses {
+			out = append(out, praxisv1alpha1.ClusterEndpoint{Address: a})
+		}
+		return out
+	}
 	raw := func(config string) *runtime.RawExtension {
 		return &runtime.RawExtension{Raw: []byte(config)}
 	}
-
-	t.Run("renders top-level clusters in spec order with config flattened", func(t *testing.T) {
-		t.Parallel()
-		spec := clusterSpec(
-			praxisv1alpha1.ProxyCluster{
-				Name:   "summarizer",
-				Config: raw(`{"endpoints":["sim.poc.svc:8000"],"http":{"application_protocol":"openai_chat_completions"},"read_timeout_ms":300000}`),
-			},
-			praxisv1alpha1.ProxyCluster{Name: "bare"},
-		)
+	renderClusters := func(t *testing.T, spec *praxisv1alpha1.ProxySpec) []map[string]any {
+		t.Helper()
 		got, err := renderProxyConfig(t.Context(), newRenderReader(t), spec, "default", "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -366,17 +365,79 @@ func TestRenderProxyConfig_Clusters(t *testing.T) {
 		if err := yaml.Unmarshal([]byte(got.Config), &parsed); err != nil {
 			t.Fatalf("invalid YAML: %v", err)
 		}
+		return parsed.Clusters
+	}
+
+	t.Run("renders typed fields and config in spec order", func(t *testing.T) {
+		t.Parallel()
+		spec := clusterSpec(
+			praxisv1alpha1.ProxyCluster{
+				Name: "summarizer",
+				Endpoints: []praxisv1alpha1.ClusterEndpoint{
+					{Address: "sim.poc.svc:8000"},
+					{Address: "sim2.poc.svc:8000", Weight: new(int32(3)), Metadata: map[string]string{"tier": "b"},
+						Priority: new(int32(1)), Zone: new("z1")},
+				},
+				HTTP: &praxisv1alpha1.ClusterHTTP{
+					Authority:           &praxisv1alpha1.ClusterAuthority{Value: new("api.example.com")},
+					ApplicationProtocol: new("openai_chat_completions"),
+					ApplicationProvider: new("vllm"),
+					InputModalities:     []praxisv1alpha1.InputModality{praxisv1alpha1.InputModalityText},
+					Version:             new(praxisv1alpha1.HTTPVersionH2),
+					BasePath:            new("/v1"),
+				},
+				TLS:                      &praxisv1alpha1.ClusterTLS{SNI: new("api.example.com"), Verify: new(false)},
+				ConnectionTimeoutMs:      new(int32(1000)),
+				TotalConnectionTimeoutMs: new(int32(2000)),
+				IdleTimeoutMs:            new(int32(3000)),
+				ReadTimeoutMs:            new(int32(300000)),
+				WriteTimeoutMs:           new(int32(4000)),
+				MaxConnections:           new(int32(100)),
+				TrustedPrivateEndpoints:  []string{"sim.poc.svc"},
+				Config:                   raw(`{"load_balancer_strategy":"least_connections"}`),
+			},
+			praxisv1alpha1.ProxyCluster{
+				Name:      "bare",
+				Endpoints: endpoints("bare:80"),
+				HTTP:      &praxisv1alpha1.ClusterHTTP{Authority: &praxisv1alpha1.ClusterAuthority{From: new(praxisv1alpha1.AuthoritySourceEndpoint)}},
+				TLS:       &praxisv1alpha1.ClusterTLS{},
+			},
+		)
 		want := []map[string]any{
 			{
-				"name":            "summarizer",
-				"endpoints":       []any{"sim.poc.svc:8000"},
-				"http":            map[string]any{"application_protocol": "openai_chat_completions"},
-				"read_timeout_ms": float64(300000),
+				"name": "summarizer",
+				"endpoints": []any{
+					"sim.poc.svc:8000",
+					map[string]any{"address": "sim2.poc.svc:8000", "weight": float64(3),
+						"metadata": map[string]any{"tier": "b"}, "priority": float64(1), "zone": "z1"},
+				},
+				"http": map[string]any{
+					"authority":            "api.example.com",
+					"application_protocol": "openai_chat_completions",
+					"application_provider": "vllm",
+					"input_modalities":     []any{"text"},
+					"version":              "h2",
+					"base_path":            "/v1",
+				},
+				"tls":                         map[string]any{"sni": "api.example.com", "verify": false},
+				"connection_timeout_ms":       float64(1000),
+				"total_connection_timeout_ms": float64(2000),
+				"idle_timeout_ms":             float64(3000),
+				"read_timeout_ms":             float64(300000),
+				"write_timeout_ms":            float64(4000),
+				"max_connections":             float64(100),
+				"trusted_private_endpoints":   []any{"sim.poc.svc"},
+				"load_balancer_strategy":      "least_connections",
 			},
-			{"name": "bare"},
+			{
+				"name":      "bare",
+				"endpoints": []any{"bare:80"},
+				"http":      map[string]any{"authority": map[string]any{"from": "endpoint"}},
+				"tls":       map[string]any{},
+			},
 		}
-		if !reflect.DeepEqual(parsed.Clusters, want) {
-			t.Errorf("clusters = %#v, want %#v", parsed.Clusters, want)
+		if got := renderClusters(t, spec); !reflect.DeepEqual(got, want) {
+			t.Errorf("clusters = %#v, want %#v", got, want)
 		}
 	})
 
@@ -391,20 +452,33 @@ func TestRenderProxyConfig_Clusters(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects config setting the reserved name key", func(t *testing.T) {
+	t.Run("rejects config setting reserved keys", func(t *testing.T) {
 		t.Parallel()
-		spec := clusterSpec(praxisv1alpha1.ProxyCluster{Name: "a", Config: raw(`{"name":"b"}`)})
+		spec := clusterSpec(praxisv1alpha1.ProxyCluster{
+			Name:      "a",
+			Endpoints: endpoints("a:80"),
+			Config:    raw(`{"name":"b","endpoints":["b:80"],"read_timeout_ms":5,"health_check":{}}`),
+		})
 		_, err := renderProxyConfig(t.Context(), newRenderReader(t), spec, "default", "")
-		if err == nil || !strings.Contains(err.Error(), `cluster "a"`) || !strings.Contains(err.Error(), `"name"`) {
-			t.Fatalf("expected a reserved-key error naming the cluster, got: %v", err)
+		if err == nil {
+			t.Fatal("expected a reserved-key error")
+		}
+		for _, want := range []string{`cluster "a"`, `"name"`, `"endpoints"`, `"read_timeout_ms"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not mention %s", err, want)
+			}
+		}
+		if strings.Contains(err.Error(), "health_check") {
+			t.Errorf("error %q must not reject the unreserved health_check key", err)
 		}
 	})
 
 	t.Run("rejects file references", func(t *testing.T) {
 		t.Parallel()
 		spec := clusterSpec(praxisv1alpha1.ProxyCluster{
-			Name:   "s3",
-			Config: raw(`{"endpoints":["s3:443"],"tls":{"ca":{"ca_path":"praxis://files/ca"}}}`),
+			Name:      "s3",
+			Endpoints: endpoints("s3:443"),
+			Config:    raw(`{"health_check":{"path":"praxis://files/ca"}}`),
 		})
 		_, err := renderProxyConfig(t.Context(), newRenderReader(t), spec, "default", "")
 		if err == nil || !strings.Contains(err.Error(), `cluster "s3"`) || !strings.Contains(err.Error(), "not supported") {
@@ -414,8 +488,8 @@ func TestRenderProxyConfig_Clusters(t *testing.T) {
 
 	t.Run("cluster edits change the desired revision but not the startup revision", func(t *testing.T) {
 		t.Parallel()
-		before := clusterSpec(praxisv1alpha1.ProxyCluster{Name: "a", Config: raw(`{"endpoints":["a:80"]}`)})
-		after := clusterSpec(praxisv1alpha1.ProxyCluster{Name: "a", Config: raw(`{"endpoints":["b:80"]}`)})
+		before := clusterSpec(praxisv1alpha1.ProxyCluster{Name: "a", Endpoints: endpoints("a:80")})
+		after := clusterSpec(praxisv1alpha1.ProxyCluster{Name: "a", Endpoints: endpoints("b:80")})
 
 		revisions := func(spec *praxisv1alpha1.ProxySpec) (string, string) {
 			rendered, err := renderProxyConfig(t.Context(), newRenderReader(t), spec, "default", "")

@@ -129,18 +129,198 @@ type ProxyFilterChain struct {
 }
 
 // ProxyCluster defines a named upstream cluster.
+// +kubebuilder:validation:XValidation:rule="!has(self.connectionTimeoutMs) || !has(self.totalConnectionTimeoutMs) || self.connectionTimeoutMs <= self.totalConnectionTimeoutMs",message="connectionTimeoutMs must not exceed totalConnectionTimeoutMs"
 type ProxyCluster struct {
 	// name is the unique cluster name that filter configuration references.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_-]+$`
 	Name string `json:"name"`
 
-	// config is Praxis cluster configuration (for example endpoints, http, tls
-	// and timeouts), flattened beside name: in native config.
+	// endpoints are the upstream endpoints, keyed by unique address.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinItems=1
+	// +listType=map
+	// +listMapKey=address
+	Endpoints []ClusterEndpoint `json:"endpoints"`
+
+	// http configures HTTP-specific upstream options.
+	// +optional
+	HTTP *ClusterHTTP `json:"http,omitempty"`
+
+	// tls enables upstream TLS when set, even when empty.
+	// +optional
+	TLS *ClusterTLS `json:"tls,omitempty"`
+
+	// connectionTimeoutMs is the TCP connect timeout in milliseconds.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=3600000
+	ConnectionTimeoutMs *int32 `json:"connectionTimeoutMs,omitempty"`
+
+	// totalConnectionTimeoutMs is the connect timeout including the TLS
+	// handshake, in milliseconds.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=3600000
+	TotalConnectionTimeoutMs *int32 `json:"totalConnectionTimeoutMs,omitempty"`
+
+	// idleTimeoutMs is the idle timeout for pooled upstream connections in milliseconds.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=3600000
+	IdleTimeoutMs *int32 `json:"idleTimeoutMs,omitempty"`
+
+	// readTimeoutMs is the upstream read timeout in milliseconds.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=3600000
+	ReadTimeoutMs *int32 `json:"readTimeoutMs,omitempty"`
+
+	// writeTimeoutMs is the upstream write timeout in milliseconds.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=3600000
+	WriteTimeoutMs *int32 `json:"writeTimeoutMs,omitempty"`
+
+	// maxConnections is the maximum number of concurrent in-flight requests
+	// to this cluster.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000000
+	MaxConnections *int32 `json:"maxConnections,omitempty"`
+
+	// trustedPrivateEndpoints lists endpoint hosts allowed to resolve to
+	// private addresses.
+	// +optional
+	TrustedPrivateEndpoints []string `json:"trustedPrivateEndpoints,omitempty"`
+
+	// config is additional Praxis cluster configuration (for example
+	// load_balancer_strategy, health_check, retry_policy and slow_start),
+	// flattened beside the typed fields in native config. It may not set
+	// keys rendered from typed fields.
 	// +optional
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +kubebuilder:validation:Type=object
 	Config *runtime.RawExtension `json:"config,omitempty"`
+}
+
+// ClusterEndpoint is an upstream endpoint.
+type ClusterEndpoint struct {
+	// address is the endpoint as host:port.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Pattern=`^.+:[0-9]{1,5}$`
+	Address string `json:"address"`
+
+	// weight is the relative forwarding weight. Defaults to 1 in Praxis.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	Weight *int32 `json:"weight,omitempty"`
+
+	// metadata is key-value metadata used by subset load balancing.
+	// +optional
+	Metadata map[string]string `json:"metadata,omitempty"`
+
+	// priority is the failover tier; 0 is primary.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	Priority *int32 `json:"priority,omitempty"`
+
+	// zone is the locality zone used by zone-aware load balancing.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Zone *string `json:"zone,omitempty"`
+}
+
+// ClusterHTTP configures HTTP-specific upstream options.
+type ClusterHTTP struct {
+	// authority overrides the upstream Host header.
+	// +optional
+	Authority *ClusterAuthority `json:"authority,omitempty"`
+
+	// applicationProtocol is the opaque application protocol the upstream
+	// expects, for example openai_chat_completions.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`
+	ApplicationProtocol *string `json:"applicationProtocol,omitempty"`
+
+	// applicationProvider is the opaque application provider refining
+	// applicationProtocol, for example openai or vllm.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`
+	ApplicationProvider *string `json:"applicationProvider,omitempty"`
+
+	// inputModalities declares the request content the upstream accepts.
+	// +optional
+	// +listType=set
+	InputModalities []InputModality `json:"inputModalities,omitempty"`
+
+	// version is the upstream HTTP version. Defaults to h1 in Praxis.
+	// +optional
+	Version *HTTPVersion `json:"version,omitempty"`
+
+	// basePath is an absolute path prepended to the upstream request path.
+	// +optional
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:Pattern=`^/`
+	BasePath *string `json:"basePath,omitempty"`
+}
+
+// ClusterAuthority sets the upstream Host header.
+// +kubebuilder:validation:XValidation:rule="has(self.value) != has(self.from)",message="exactly one of value or from must be set"
+type ClusterAuthority struct {
+	// value is a fixed host[:port] sent on every request.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Value *string `json:"value,omitempty"`
+
+	// from derives the authority per request attempt; endpoint sends the
+	// selected endpoint's address.
+	// +optional
+	From *AuthoritySource `json:"from,omitempty"`
+}
+
+// AuthoritySource selects where a derived upstream authority comes from.
+// +kubebuilder:validation:Enum=endpoint
+type AuthoritySource string
+
+const (
+	AuthoritySourceEndpoint AuthoritySource = "endpoint"
+)
+
+// InputModality is a kind of request content an upstream accepts.
+// +kubebuilder:validation:Enum=text;image
+type InputModality string
+
+const (
+	InputModalityText  InputModality = "text"
+	InputModalityImage InputModality = "image"
+)
+
+// HTTPVersion is the HTTP version used for upstream connections.
+// +kubebuilder:validation:Enum=h1;h2;auto
+type HTTPVersion string
+
+const (
+	HTTPVersionH1   HTTPVersion = "h1"
+	HTTPVersionH2   HTTPVersion = "h2"
+	HTTPVersionAuto HTTPVersion = "auto"
+)
+
+// ClusterTLS configures upstream TLS.
+type ClusterTLS struct {
+	// sni is the hostname sent in the TLS SNI extension.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	SNI *string `json:"sni,omitempty"`
+
+	// verify controls upstream certificate verification. Defaults to true in Praxis.
+	// +optional
+	Verify *bool `json:"verify,omitempty"`
 }
 
 // ProxyService configures the Service for the proxy.

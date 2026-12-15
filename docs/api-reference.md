@@ -143,23 +143,36 @@ Response match fields: `status` (any of the listed HTTP status codes,
 `clusters` declares named upstream clusters, rendered as the top-level
 `clusters:` list of the Praxis configuration. Filters reference them by name,
 for example `openai_responses_compact` `cluster`, `http_callout`
-`target.cluster`, MCP broker `servers[].cluster`, or an inline
-`load_balancer` cluster with the same name that omits `endpoints`.
+`target.cluster` or MCP broker `servers[].cluster`. An inline `load_balancer`
+cluster with the same name may omit `endpoints` to use this cluster's.
 
 ```yaml
 clusters:
   - name: summarizer
+    endpoints:
+      - address: vllm.models.svc.cluster.local:8000
+    http:
+      applicationProtocol: openai_chat_completions
+    readTimeoutMs: 300000
+    trustedPrivateEndpoints: ["vllm.models.svc.cluster.local"]
     config:
-      endpoints: ["vllm.models.svc.cluster.local:8000"]
-      http:
-        application_protocol: openai_chat_completions
-      trusted_private_endpoints: ["vllm.models.svc.cluster.local"]
+      load_balancer_strategy: least_connections
 ```
 
 | Field | Type | Default | Constraints |
 |---|---|---|---|
-| `name` | string | — | **Required**, non-empty, unique within the proxy. |
-| `config` | object | — | Free-form Praxis cluster configuration (`endpoints`, `http`, `tls`, timeouts, `health_check`, ...), flattened beside `name:` in the native config. May not set `name` or contain `praxis://files` URIs (controller validation at render time). Praxis validates the fields when it loads the configuration. |
+| `name` | string | — | **Required**, unique within the proxy. ASCII letters, digits, `_` and `-`. |
+| `endpoints` | list | — | **Required**, at least one item. Map keyed by unique `address` (`host:port`; the port is required). Optional `weight` (1-1000), `metadata`, `priority` (>= 0) and `zone`. |
+| `http.authority` | object | — | Upstream `Host` header: exactly one of `value` (fixed `host[:port]`) or `from: endpoint` (CEL). |
+| `http.applicationProtocol` / `http.applicationProvider` | string | — | Opaque identifiers: up to 64 lowercase letters, digits, `.`, `_`, `-`, starting and ending with a letter or digit. |
+| `http.inputModalities` | list | — | Any of `text`, `image`. |
+| `http.version` | string | `h1` (Praxis) | One of `h1`, `h2`, `auto`. |
+| `http.basePath` | string | — | Absolute path, at most 1024 characters, prepended to the upstream request path. |
+| `tls` | object | — | Presence enables upstream TLS, even when empty. Optional `sni` and `verify` (default `true` in Praxis). |
+| `connectionTimeoutMs`, `totalConnectionTimeoutMs`, `idleTimeoutMs`, `readTimeoutMs`, `writeTimeoutMs` | integer | — | 1-3600000. `connectionTimeoutMs` may not exceed `totalConnectionTimeoutMs` (CEL). |
+| `maxConnections` | integer | — | 1-1000000. Maximum concurrent in-flight requests. |
+| `trustedPrivateEndpoints` | list | — | Endpoint hosts allowed to resolve to private addresses. |
+| `config` | object | — | Other Praxis cluster configuration (`load_balancer_strategy`, `health_check`, `retry_policy`, `slow_start`), flattened beside the typed fields in the native config. May not set keys rendered from typed fields (`name`, `endpoints`, `http`, `tls`, the timeouts, `max_connections`, `trusted_private_endpoints`) or contain `praxis://files` URIs (controller validation at render time). Praxis validates these fields when it loads the configuration. |
 
 Cluster changes hot reload; they do not roll out new pods.
 
@@ -283,6 +296,8 @@ condition says why it is not converging:
 - A referenced Policy that does not exist (`ConfigRenderError`).
 - An inline filter `config` setting a controller-reserved key
   (`ConfigRenderError`).
+- A cluster `config` setting a key rendered from a typed cluster field, or
+  containing a `praxis://files` URI (`ConfigRenderError`).
 - A referenced Secret that is missing or lacks a key (`UnresolvedRefs`, with
   a 30-second retry poll).
 - A declared file source that is missing or lacks an explicitly-requested

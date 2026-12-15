@@ -847,8 +847,8 @@ var _ = Describe("Proxy Controller", func() {
 	It("should publish cluster changes without changing the pod template", func(ctx context.Context) {
 		proxy := validProxy("update-cluster")
 		proxy.Spec.Clusters = []praxisv1alpha1.ProxyCluster{{
-			Name:   "summarizer",
-			Config: &runtime.RawExtension{Raw: []byte(`{"endpoints":["first.example:8000"]}`)},
+			Name:      "summarizer",
+			Endpoints: []praxisv1alpha1.ClusterEndpoint{{Address: "first.example:8000"}},
 		}}
 		createProxy(ctx, proxy)
 
@@ -874,7 +874,7 @@ var _ = Describe("Proxy Controller", func() {
 			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(proxy), got); err != nil {
 				return err
 			}
-			got.Spec.Clusters[0].Config = &runtime.RawExtension{Raw: []byte(`{"endpoints":["second.example:8000"]}`)}
+			got.Spec.Clusters[0].Endpoints = []praxisv1alpha1.ClusterEndpoint{{Address: "second.example:8000"}}
 			return k8sClient.Update(ctx, got)
 		}).WithContext(ctx).WithTimeout(proxyReconcileTimeout).Should(Succeed())
 
